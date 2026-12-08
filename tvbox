@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-TVBox Shell — лёгкий ТВ-лаунчер с темами
+TVBox Shell — лёгкий ТВ-лаунчер с темами и магазином
 """
 
 import gi
@@ -9,6 +9,7 @@ from gi.repository import Gtk, GLib, Gdk
 import subprocess
 import os
 import json
+import threading
 
 CONFIG_PATH = os.path.expanduser("~/.config/tvbox/config.json")
 
@@ -37,6 +38,34 @@ THEMES = {
         button { background: #222222; color: #eeeeee; border: 1px solid #444444; border-radius: 8px; }
         button:hover, button:focus { background: #333333; border-color: #888888; }
     """,
+}
+
+STORE_APPS = {
+    "Медиа": [
+        ("mpv", "mpv", "Лёгкий видеоплеер"),
+        ("vlc", "vlc", "Классический плеер"),
+        ("yt-dlp", "yt-dlp", "Скачивание с YouTube"),
+        ("ffmpeg", "ffmpeg", "Конвертер видео"),
+    ],
+    "Браузеры": [
+        ("firefox-esr", "firefox-esr", "Firefox ESR"),
+        ("chromium", "chromium", "Chromium"),
+    ],
+    "Файлы и система": [
+        ("thunar", "thunar", "Файловый менеджер"),
+        ("htop", "htop", "Монитор системы"),
+        ("neofetch", "neofetch", "Инфо о системе"),
+        ("git", "git", "Git"),
+    ],
+    "Звук и Bluetooth": [
+        ("pavucontrol", "pavucontrol", "Настройка звука"),
+        ("blueman", "blueman", "Bluetooth менеджер"),
+    ],
+    "Дополнительно": [
+        ("transmission", "transmission", "Торрент-клиент"),
+        ("gimp", "gimp", "Редактор изображений"),
+        ("libreoffice", "libreoffice", "Офис"),
+    ],
 }
 
 DEFAULT_CONFIG = {
@@ -139,6 +168,7 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
             ("🎵 Яндекс Музыка", self.open_yandex_music),
             ("📁 Файлы", self.open_files),
             ("🌐 Браузер", self.open_browser),
+            ("🛒 Магазин", self.open_store),
             ("💻 Терминал", self.open_terminal),
             ("⚙️ Настройки", self.open_settings),
             ("⏻ Выключение", self.poweroff),
@@ -200,6 +230,47 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
             if subprocess.run(["which", t], capture_output=True).returncode == 0:
                 self.run_cmd(t)
                 return
+
+    def open_store(self, btn=None):
+        dialog = Gtk.Window(transient_for=self, modal=True, title="Магазин приложений")
+        dialog.set_default_size(700, 600)
+
+        scrolled = Gtk.ScrolledWindow()
+        dialog.set_child(scrolled)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16,
+                      margin_top=20, margin_bottom=20, margin_start=20, margin_end=20)
+        scrolled.set_child(box)
+
+        for category, apps in STORE_APPS.items():
+            cat_label = Gtk.Label(label=category, xalign=0)
+            cat_label.add_css_class("title")
+            cat_label.set_margin_top(10)
+            box.append(cat_label)
+
+            for pkg, name, desc in apps:
+                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+                info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+                info.append(Gtk.Label(label=name, xalign=0))
+                info.append(Gtk.Label(label=desc, xalign=0))
+                row.append(info)
+
+                install_btn = Gtk.Button(label="Установить")
+                install_btn.set_size_request(140, -1)
+                def make_install(p, b):
+                    def do_install(_):
+                        b.set_label("Устанавливаю...")
+                        b.set_sensitive(False)
+                        def worker():
+                            subprocess.run(["sudo", "apt", "install", "-y", p], capture_output=True)
+                            GLib.idle_add(lambda: b.set_label("Готово") or True)
+                        threading.Thread(target=worker, daemon=True).start()
+                    return do_install
+                install_btn.connect("clicked", make_install(pkg, install_btn))
+                row.append(install_btn)
+                box.append(row)
+
+        dialog.present()
 
     def open_settings(self, btn=None):
         dialog = Gtk.Window(transient_for=self, modal=True, title="Настройки TVBox")
