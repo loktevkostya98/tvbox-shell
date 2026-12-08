@@ -1,6 +1,6 @@
 #!/bin/bash
 # TVBox Shell — полная установка оболочки одной командой
-# Для минимального Debian 13 / Ubuntu на старом железе (Acer TravelMate B113 и подобное)
+# Для минимального Debian 13 / Ubuntu на старом железе
 
 set -e
 
@@ -22,6 +22,7 @@ sudo apt install -y \
     network-manager \
     alsa-utils \
     dbus-x11 \
+    yt-dlp \
     xscreensaver || true
 
 # Лаунчер
@@ -29,29 +30,43 @@ sudo curl -fsSL https://raw.githubusercontent.com/loktevkostya98/tvbox-shell/mai
     -o /usr/local/bin/tvbox
 sudo chmod +x /usr/local/bin/tvbox
 
-# Оптимизация сразу
+# YouTube helper (mpv + yt-dlp)
+sudo tee /usr/local/bin/youtube-tv > /dev/null << 'EOF'
+#!/bin/bash
+# Лёгкий YouTube через mpv + yt-dlp
+if [ -z "$1" ]; then
+    firefox-esr --kiosk "https://youtube.com" &
+else
+    mpv --fs --ytdl-format="bestvideo[height<=720]+bestaudio/best[height<=720]" "$1"
+fi
+EOF
+sudo chmod +x /usr/local/bin/youtube-tv
+
+# IPTV playlist (бесплатные легальные каналы)
+mkdir -p ~/.config/tvbox
+echo "https://iptv-org.github.io/iptv/index.m3u" > ~/.config/tvbox/iptv.m3u
+echo "https://iptv-org.github.io/iptv/countries/ru.m3u" >> ~/.config/tvbox/iptv.m3u
+
+# Оптимизация
 curl -fsSL https://raw.githubusercontent.com/loktevkostya98/tvbox-shell/main/optimize.sh | bash || true
 
-# Openbox конфиг для чистой оболочки
+# Openbox
 mkdir -p ~/.config/openbox
 cat > ~/.config/openbox/autostart << 'EOF'
-# TVBox Shell
 xset s off
 xset -dpms
 xset s noblank
 tvbox &
 EOF
 
-# rc.xml минимальный (без декораций)
 curl -fsSL https://raw.githubusercontent.com/loktevkostya98/tvbox-shell/main/openbox-rc.xml \
     -o ~/.config/openbox/rc.xml 2>/dev/null || true
 
-# xinitrc
 cat > ~/.xinitrc << 'EOF'
 exec openbox-session
 EOF
 
-# Автологин LightDM
+# Автологин
 USERNAME=$(whoami)
 sudo mkdir -p /etc/lightdm/lightdm.conf.d
 echo "[Seat:*]
@@ -59,12 +74,12 @@ autologin-user=$USERNAME
 autologin-session=openbox
 user-session=openbox" | sudo tee /etc/lightdm/lightdm.conf.d/tvbox-autologin.conf > /dev/null
 
-# Включить сервисы
 sudo systemctl enable --now lightdm || true
 sudo systemctl enable --now bluetooth || true
 sudo systemctl enable --now tlp || true
 
 echo ""
 echo "=== Установка завершена ==="
-echo "Перезагрузись — стартует оболочка TVBox."
-echo "Если что-то не так — запусти: startx"
+echo "Перезагрузись — стартует оболочка."
+echo "YouTube: кнопка в лаунчере или youtube-tv"
+echo "IPTV: плейлист в ~/.config/tvbox/iptv.m3u — открой в VLC/mpv"
