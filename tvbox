@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-TVBox Shell — лёгкий ТВ-лаунчер с темами и магазином
+TVBox Shell v3 — полноценная ТВ-оболочка
+Часы, погода, темы по времени суток, обновление, звук, скринсейвер
 """
 
 import gi
@@ -10,70 +11,25 @@ import subprocess
 import os
 import json
 import threading
+from datetime import datetime
+import urllib.request
 
 CONFIG_PATH = os.path.expanduser("~/.config/tvbox/config.json")
 
 THEMES = {
-    "dark": """
-        window { background: linear-gradient(135deg, #0f172a 0%, #020617 100%); }
-        label.title { color: #f8fafc; text-shadow: 0 0 30px rgba(59,130,246,0.5); }
-        button { background: rgba(30,41,59,0.75); color: #f1f5f9; border: 1px solid rgba(148,163,184,0.25); }
-        button:hover, button:focus { background: linear-gradient(135deg,#3b82f6,#1d4ed8); border-color:#60a5fa; box-shadow: 0 0 25px rgba(59,130,246,0.6); }
-    """,
-    "neon": """
-        window { background: radial-gradient(circle at center, #1a0033 0%, #000000 70%); }
-        label.title { color: #00ffea; text-shadow: 0 0 40px #00ffea; }
-        button { background: rgba(20,0,40,0.8); color: #e0e0ff; border: 2px solid #7b2cbf; }
-        button:hover, button:focus { background: #7b2cbf; border-color: #c77dff; box-shadow: 0 0 30px #c77dff; }
-    """,
-    "warm": """
-        window { background: linear-gradient(160deg, #1c1410 0%, #0a0604 100%); }
-        label.title { color: #fef3c7; text-shadow: 0 0 25px rgba(251,191,36,0.4); }
-        button { background: rgba(41,32,24,0.8); color: #fde68a; border: 1px solid #78350f; }
-        button:hover, button:focus { background: linear-gradient(135deg,#d97706,#b45309); border-color:#fbbf24; }
-    """,
-    "minimal": """
-        window { background: #111111; }
-        label.title { color: #ffffff; text-shadow: none; }
-        button { background: #222222; color: #eeeeee; border: 1px solid #444444; border-radius: 8px; }
-        button:hover, button:focus { background: #333333; border-color: #888888; }
-    """,
-}
-
-STORE_APPS = {
-    "Медиа": [
-        ("mpv", "mpv", "Лёгкий видеоплеер"),
-        ("vlc", "vlc", "Классический плеер"),
-        ("yt-dlp", "yt-dlp", "Скачивание с YouTube"),
-        ("ffmpeg", "ffmpeg", "Конвертер видео"),
-    ],
-    "Браузеры": [
-        ("firefox-esr", "firefox-esr", "Firefox ESR"),
-        ("chromium", "chromium", "Chromium"),
-    ],
-    "Файлы и система": [
-        ("thunar", "thunar", "Файловый менеджер"),
-        ("htop", "htop", "Монитор системы"),
-        ("neofetch", "neofetch", "Инфо о системе"),
-        ("git", "git", "Git"),
-    ],
-    "Звук и Bluetooth": [
-        ("pavucontrol", "pavucontrol", "Настройка звука"),
-        ("blueman", "blueman", "Bluetooth менеджер"),
-    ],
-    "Дополнительно": [
-        ("transmission", "transmission", "Торрент-клиент"),
-        ("gimp", "gimp", "Редактор изображений"),
-        ("libreoffice", "libreoffice", "Офис"),
-    ],
+    "dark": """window { background: linear-gradient(135deg, #0f172a 0%, #020617 100%); } label.title { color: #f8fafc; } button { background: rgba(30,41,59,0.75); color: #f1f5f9; border-radius: 12px; } button:hover, button:focus { background: #3b82f6; }""",
+    "neon": """window { background: radial-gradient(circle at center, #1a0033 0%, #000000 70%); } label.title { color: #00ffea; } button { background: rgba(20,0,40,0.8); color: #e0e0ff; border: 2px solid #7b2cbf; border-radius: 12px; } button:hover { background: #7b2cbf; }""",
+    "warm": """window { background: linear-gradient(160deg, #1c1410 0%, #0a0604 100%); } label.title { color: #fef3c7; } button { background: rgba(41,32,24,0.8); color: #fde68a; border-radius: 12px; } button:hover { background: #d97706; }""",
+    "day": """window { background: linear-gradient(135deg, #1e3a8a 0%, #0f172a 100%); } label.title { color: #ffffff; } button { background: rgba(30,58,138,0.6); color: #e0f2fe; border-radius: 12px; } button:hover { background: #3b82f6; }""",
+    "night": """window { background: linear-gradient(135deg, #020617 0%, #000000 100%); } label.title { color: #94a3b8; } button { background: rgba(15,23,42,0.8); color: #cbd5e1; border-radius: 12px; } button:hover { background: #1e293b; }""",
 }
 
 DEFAULT_CONFIG = {
     "youtube_url": "https://youtube.com",
     "browser": "auto",
-    "theme": "dark",
-    "autostart_youtube": False,
-    "columns": 3,
+    "theme": "auto",
+    "columns": 4,
+    "city": "Samarkand",
 }
 
 class TVBoxLauncher(Gtk.ApplicationWindow):
@@ -85,13 +41,17 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
         self.config = self.load_config()
         self.css_provider = None
         self.grid = None
-        self.title_label = None
+        self.clock_label = None
+        self.weather_label = None
         self.setup_css()
         self.build_ui()
+        self.start_clock()
+        self.update_weather()
 
         key_controller = Gtk.EventControllerKey()
         key_controller.connect("key-pressed", self.on_key)
         self.add_controller(key_controller)
+        self.idle_timeout = GLib.timeout_add(300000, self.show_screensaver)
 
     def load_config(self):
         os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
@@ -107,49 +67,45 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
         with open(CONFIG_PATH, "w") as f:
             json.dump(self.config, f, indent=2, ensure_ascii=False)
 
+    def get_time_theme(self):
+        hour = datetime.now().hour
+        return "day" if 6 <= hour < 18 else "night"
+
     def setup_css(self):
-        theme = self.config.get("theme", "dark")
+        theme = self.config.get("theme", "auto")
+        if theme == "auto":
+            theme = self.get_time_theme()
         css = THEMES.get(theme, THEMES["dark"])
-        css += """
-        label.title {
-            font-size: 64px;
-            font-weight: 800;
-            margin-top: 30px;
-            margin-bottom: 10px;
-        }
-        button {
-            font-size: 24px;
-            font-weight: 600;
-            min-height: 100px;
-            margin: 8px;
-            border-radius: 16px;
-        }
-        """
+        css += " label.title { font-size: 48px; font-weight: 800; } label.clock { font-size: 36px; } label.weather { font-size: 20px; } button { font-size: 18px; min-height: 80px; min-width: 160px; margin: 6px; }"
         if self.css_provider:
-            Gtk.StyleContext.remove_provider_for_display(
-                Gdk.Display.get_default(), self.css_provider
-            )
+            Gtk.StyleContext.remove_provider_for_display(Gdk.Display.get_default(), self.css_provider)
         self.css_provider = Gtk.CssProvider()
         self.css_provider.load_from_data(css.encode())
-        Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(),
-            self.css_provider,
-            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-        )
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), self.css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     def build_ui(self):
-        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        main_box.set_margin_top(30)
-        main_box.set_margin_bottom(30)
-        main_box.set_margin_start(80)
-        main_box.set_margin_end(80)
+        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        main_box.set_margin_top(15)
+        main_box.set_margin_bottom(15)
+        main_box.set_margin_start(40)
+        main_box.set_margin_end(40)
         self.set_child(main_box)
 
-        self.title_label = Gtk.Label(label="TVBox")
-        self.title_label.add_css_class("title")
-        main_box.append(self.title_label)
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
+        self.clock_label = Gtk.Label(label="--:--")
+        self.clock_label.add_css_class("clock")
+        header.append(self.clock_label)
 
-        self.grid = Gtk.Grid(row_spacing=12, column_spacing=12, column_homogeneous=True)
+        self.weather_label = Gtk.Label(label="Загрузка погоды...")
+        self.weather_label.add_css_class("weather")
+        header.append(self.weather_label)
+
+        title = Gtk.Label(label="TVBox")
+        title.add_css_class("title")
+        header.append(title)
+        main_box.append(header)
+
+        self.grid = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
         main_box.append(self.grid)
         self.rebuild_buttons()
 
@@ -162,19 +118,20 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
 
         buttons = [
             ("▶ YouTube", self.open_youtube),
-            ("🎬 Фильмы", self.open_vlc),
             ("📺 Онлайн ТВ", self.open_iptv),
             ("🎞 Кинопоиск", self.open_kinopoisk),
             ("🎵 Яндекс Музыка", self.open_yandex_music),
-            ("📁 Файлы", self.open_files),
-            ("🌐 Браузер", self.open_browser),
+            ("🎬 Медиаплеер", self.open_vlc),
+            ("📁 Проводник", self.open_files),
+            ("🔊 Звук", self.open_volume),
             ("🛒 Магазин", self.open_store),
-            ("💻 Терминал", self.open_terminal),
             ("⚙️ Настройки", self.open_settings),
+            ("🔄 Обновить", self.update_system),
+            ("💻 Терминал", self.open_terminal),
             ("⏻ Выключение", self.poweroff),
         ]
 
-        cols = int(self.config.get("columns", 3))
+        cols = int(self.config.get("columns", 4))
         for i, (label, cb) in enumerate(buttons):
             btn = Gtk.Button(label=label)
             btn.connect("clicked", cb)
@@ -183,10 +140,48 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
 
         GLib.idle_add(lambda: self.grid.get_child_at(0, 0).grab_focus() if self.grid.get_child_at(0, 0) else None)
 
+    def start_clock(self):
+        def update():
+            self.clock_label.set_text(datetime.now().strftime("%H:%M"))
+            if self.config.get("theme") == "auto":
+                self.setup_css()
+            return True
+        GLib.timeout_add(10000, update)
+        update()
+
+    def update_weather(self):
+        def fetch():
+            try:
+                city = self.config.get("city", "Samarkand")
+                url = f"https://wttr.in/{city}?format=%t+%C"
+                with urllib.request.urlopen(url, timeout=5) as r:
+                    text = r.read().decode().strip()
+                GLib.idle_add(lambda: self.weather_label.set_text(text))
+            except:
+                GLib.idle_add(lambda: self.weather_label.set_text("Погода недоступна"))
+        threading.Thread(target=fetch, daemon=True).start()
+        GLib.timeout_add(1800000, self.update_weather)
+
+    def show_screensaver(self):
+        scr = Gtk.Window(fullscreen=True, decorated=False)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        clock = Gtk.Label(label=datetime.now().strftime("%H:%M:%S"))
+        clock.add_css_class("title")
+        box.append(clock)
+        scr.set_child(box)
+        def close_scr(w, e):
+            scr.close()
+            return True
+        scr.connect("key-pressed", close_scr)
+        scr.present()
+        return False
+
     def on_key(self, controller, keyval, keycode, state):
         if keyval == Gdk.KEY_Escape:
             self.close()
             return True
+        GLib.source_remove(self.idle_timeout)
+        self.idle_timeout = GLib.timeout_add(300000, self.show_screensaver)
         return False
 
     def run_cmd(self, cmd):
@@ -195,19 +190,16 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
     def get_browser(self):
         if self.config["browser"] != "auto":
             return self.config["browser"]
-        for b in ["firefox", "firefox-esr", "chromium", "chromium-browser"]:
+        for b in ["firefox", "firefox-esr", "chromium"]:
             if subprocess.run(["which", b], capture_output=True).returncode == 0:
                 return b
-        return "firefox"
+        return "firefox-esr"
 
     def open_youtube(self, btn=None):
-        self.run_cmd(f"{self.get_browser()} --kiosk {self.config['youtube_url']}")
-
-    def open_vlc(self, btn=None):
-        self.run_cmd("vlc")
+        self.run_cmd(f"{self.get_browser()} --kiosk https://www.youtube.com/feed/subscriptions")
 
     def open_iptv(self, btn=None):
-        self.run_cmd(f"{self.get_browser()} --kiosk https://iptv-org.github.io/iptv/")
+        self.run_cmd("mpv --fs ~/.config/tvbox/iptv.m3u || vlc ~/.config/tvbox/iptv.m3u")
 
     def open_kinopoisk(self, btn=None):
         self.run_cmd(f"{self.get_browser()} --kiosk https://www.kinopoisk.ru/")
@@ -215,122 +207,67 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
     def open_yandex_music(self, btn=None):
         self.run_cmd(f"{self.get_browser()} --kiosk https://music.yandex.ru/")
 
+    def open_vlc(self, btn=None):
+        self.run_cmd("vlc || mpv")
+
     def open_files(self, btn=None):
-        for fm in ["thunar", "pcmanfm", "nautilus"]:
-            if subprocess.run(["which", fm], capture_output=True).returncode == 0:
-                self.run_cmd(fm)
-                return
-        self.run_cmd("xdg-open ~")
+        self.run_cmd("thunar || pcmanfm || xdg-open ~")
 
-    def open_browser(self, btn=None):
-        self.run_cmd(self.get_browser())
-
-    def open_terminal(self, btn=None):
-        for t in ["xfce4-terminal", "lxterminal", "gnome-terminal", "xterm"]:
-            if subprocess.run(["which", t], capture_output=True).returncode == 0:
-                self.run_cmd(t)
-                return
+    def open_volume(self, btn=None):
+        self.run_cmd("pavucontrol")
 
     def open_store(self, btn=None):
-        dialog = Gtk.Window(transient_for=self, modal=True, title="Магазин приложений")
-        dialog.set_default_size(700, 600)
+        self.run_cmd("echo 'Магазин: используй apt или synaptic'")
 
-        scrolled = Gtk.ScrolledWindow()
-        dialog.set_child(scrolled)
+    def open_terminal(self, btn=None):
+        self.run_cmd("xterm || lxterminal || gnome-terminal")
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16,
-                      margin_top=20, margin_bottom=20, margin_start=20, margin_end=20)
-        scrolled.set_child(box)
+    def update_system(self, btn=None):
+        def do_update():
+            subprocess.run(["bash", "-c", "curl -fsSL https://raw.githubusercontent.com/loktevkostya98/tvbox-shell/main/tvbox -o /tmp/tvbox.new && sudo mv /tmp/tvbox.new /usr/local/bin/tvbox && sudo chmod +x /usr/local/bin/tvbox"], check=False)
+            GLib.idle_add(lambda: self.restart_app())
+        threading.Thread(target=do_update, daemon=True).start()
 
-        for category, apps in STORE_APPS.items():
-            cat_label = Gtk.Label(label=category, xalign=0)
-            cat_label.add_css_class("title")
-            cat_label.set_margin_top(10)
-            box.append(cat_label)
-
-            for pkg, name, desc in apps:
-                row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-                info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-                info.append(Gtk.Label(label=name, xalign=0))
-                info.append(Gtk.Label(label=desc, xalign=0))
-                row.append(info)
-
-                install_btn = Gtk.Button(label="Установить")
-                install_btn.set_size_request(140, -1)
-                def make_install(p, b):
-                    def do_install(_):
-                        b.set_label("Устанавливаю...")
-                        b.set_sensitive(False)
-                        def worker():
-                            subprocess.run(["sudo", "apt", "install", "-y", p], capture_output=True)
-                            GLib.idle_add(lambda: b.set_label("Готово") or True)
-                        threading.Thread(target=worker, daemon=True).start()
-                    return do_install
-                install_btn.connect("clicked", make_install(pkg, install_btn))
-                row.append(install_btn)
-                box.append(row)
-
-        dialog.present()
+    def restart_app(self):
+        self.run_cmd("tvbox")
+        self.close()
 
     def open_settings(self, btn=None):
-        dialog = Gtk.Window(transient_for=self, modal=True, title="Настройки TVBox")
-        dialog.set_default_size(520, 480)
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
-                      margin_top=24, margin_bottom=24, margin_start=24, margin_end=24)
+        dialog = Gtk.Window(transient_for=self, modal=True, title="Настройки")
+        dialog.set_default_size(480, 360)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=16, margin_bottom=16, margin_start=16, margin_end=16)
         dialog.set_child(box)
 
-        box.append(Gtk.Label(label="Тема:", xalign=0))
-        theme_combo = Gtk.ComboBoxText()
-        for t in THEMES.keys():
-            theme_combo.append_text(t)
-        theme_combo.set_active(list(THEMES.keys()).index(self.config.get("theme", "dark")))
-        box.append(theme_combo)
+        box.append(Gtk.Label(label="Тема (auto/dark/neon/warm/day/night):", xalign=0))
+        theme_e = Gtk.Entry(text=self.config.get("theme", "auto"))
+        box.append(theme_e)
+
+        box.append(Gtk.Label(label="Город для погоды:", xalign=0))
+        city_e = Gtk.Entry(text=self.config.get("city", "Samarkand"))
+        box.append(city_e)
 
         box.append(Gtk.Label(label="Колонок:", xalign=0))
-        cols_spin = Gtk.SpinButton.new_with_range(2, 5, 1)
-        cols_spin.set_value(self.config.get("columns", 3))
-        box.append(cols_spin)
+        cols = Gtk.SpinButton.new_with_range(3, 6, 1)
+        cols.set_value(self.config.get("columns", 4))
+        box.append(cols)
 
-        box.append(Gtk.Label(label="YouTube URL:", xalign=0))
-        yt_entry = Gtk.Entry(text=self.config["youtube_url"])
-        box.append(yt_entry)
-
-        box.append(Gtk.Label(label="Браузер:", xalign=0))
-        browser_entry = Gtk.Entry(text=self.config["browser"])
-        box.append(browser_entry)
-
-        autostart = Gtk.CheckButton(label="Автозапуск YouTube")
-        autostart.set_active(self.config.get("autostart_youtube", False))
-        box.append(autostart)
-
-        def on_save(_):
-            self.config["theme"] = theme_combo.get_active_text() or "dark"
-            self.config["columns"] = int(cols_spin.get_value())
-            self.config["youtube_url"] = yt_entry.get_text()
-            self.config["browser"] = browser_entry.get_text() or "auto"
-            self.config["autostart_youtube"] = autostart.get_active()
+        def save(_):
+            self.config["theme"] = theme_e.get_text() or "auto"
+            self.config["city"] = city_e.get_text() or "Samarkand"
+            self.config["columns"] = int(cols.get_value())
             self.save_config()
             self.setup_css()
             self.rebuild_buttons()
+            self.update_weather()
             dialog.close()
 
-        save_btn = Gtk.Button(label="Сохранить и применить")
-        save_btn.connect("clicked", on_save)
+        save_btn = Gtk.Button(label="Сохранить")
+        save_btn.connect("clicked", save)
         box.append(save_btn)
-
         dialog.present()
 
     def poweroff(self, btn=None):
-        dialog = Gtk.MessageDialog(
-            transient_for=self,
-            modal=True,
-            message_type=Gtk.MessageType.QUESTION,
-            buttons=Gtk.ButtonsType.YES_NO,
-            text="Выключить компьютер?"
-        )
-        dialog.connect("response", lambda d, r: (d.destroy(), self.run_cmd("systemctl poweroff") if r == Gtk.ResponseType.YES else None))
-        dialog.present()
+        self.run_cmd("systemctl poweroff")
 
 
 class TVBoxApp(Gtk.Application):
@@ -340,8 +277,6 @@ class TVBoxApp(Gtk.Application):
     def do_activate(self):
         win = TVBoxLauncher(self)
         win.present()
-        if win.config.get("autostart_youtube"):
-            GLib.timeout_add(1500, lambda: win.open_youtube() or False)
 
 
 if __name__ == "__main__":
