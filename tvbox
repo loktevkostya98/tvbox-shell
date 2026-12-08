@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""
+TVBox Shell — лёгкий ТВ-лаунчер с темами
+"""
+
+import gi
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk, GLib, Gdk
+import subprocess
+import os
+import json
+
+CONFIG_PATH = os.path.expanduser("~/.config/tvbox/config.json")
+
+THEMES = {
+    "dark": """
+        window { background: linear-gradient(135deg, #0f172a 0%, #020617 100%); }
+        label.title { color: #f8fafc; text-shadow: 0 0 30px rgba(59,130,246,0.5); }
+        button { background: rgba(30,41,59,0.75); color: #f1f5f9; border: 1px solid rgba(148,163,184,0.25); }
+        button:hover, button:focus { background: linear-gradient(135deg,#3b82f6,#1d4ed8); border-color:#60a5fa; box-shadow: 0 0 25px rgba(59,130,246,0.6); }
+    """,
+    "neon": """
+        window { background: radial-gradient(circle at center, #1a0033 0%, #000000 70%); }
+        label.title { color: #00ffea; text-shadow: 0 0 40px #00ffea; }
+        button { background: rgba(20,0,40,0.8); color: #e0e0ff; border: 2px solid #7b2cbf; }
+        button:hover, button:focus { background: #7b2cbf; border-color: #c77dff; box-shadow: 0 0 30px #c77dff; }
+    """,
+    "warm": """
+        window { background: linear-gradient(160deg, #1c1410 0%, #0a0604 100%); }
+        label.title { color: #fef3c7; text-shadow: 0 0 25px rgba(251,191,36,0.4); }
+        button { background: rgba(41,32,24,0.8); color: #fde68a; border: 1px solid #78350f; }
+        button:hover, button:focus { background: linear-gradient(135deg,#d97706,#b45309); border-color:#fbbf24; }
+    """,
+    "minimal": """
+        window { background: #111111; }
+        label.title { color: #ffffff; text-shadow: none; }
+        button { background: #222222; color: #eeeeee; border: 1px solid #444444; border-radius: 8px; }
+        button:hover, button:focus { background: #333333; border-color: #888888; }
+    """,
+}
+
+DEFAULT_CONFIG = {
+    "youtube_url": "https://youtube.com",
+    "browser": "auto",
+    "theme": "dark",
+    "autostart_youtube": False,
+    "columns": 3,
+}
+
+class TVBoxLauncher(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="TVBox")
+        self.set_default_size(1920, 1080)
+        self.fullscreen()
+        self.set_decorated(False)
+        self.config = self.load_config()
+        self.css_provider = None
+        self.grid = None
+        self.title_label = None
+        self.setup_css()
+        self.build_ui()
+
+        key_controller = Gtk.EventControllerKey()
+        key_controller.connect("key-pressed", self.on_key)
+        self.add_controller(key_controller)
+
+    def load_config(self):
+        os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
+        if os.path.exists(CONFIG_PATH):
+            try:
+                with open(CONFIG_PATH) as f:
+                    return {**DEFAULT_CONFIG, **json.load(f)}
+            except:
+                pass
+        return DEFAULT_CONFIG.copy()
+
+    def save_config(self):
+        with open(CONFIG_PATH, "w") as f:
+            json.dump(self.config, f, indent=2, ensure_ascii=False)
+
+    def setup_css(self):
+        theme = self.config.get("theme", "dark")
+        css = THEMES.get(theme, THEMES["dark"])
+        css += """
+        label.title {
+            font-size: 64px;
+            font-weight: 800;
+            margin-top: 30px;
+            margin-bottom: 10px;
+        }
+        button {
+            font-size: 24px;
+            font-weight: 600;
+            min-height: 100px;
+            margin: 8px;
+            border-radius: 16px;
+        }
+        """
+        if self.css_provider:
+            Gtk.StyleContext.remove_provider_for_display(
+                Gdk.Display.get_default(), self.css_provider
+            )
+        self.css_provider = Gtk.CssProvider()
+        self.css_provider.load_from_data(css.encode())
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            self.css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+    def build_ui(self):
+        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        main_box.set_margin_top(30)
+        main_box.set_margin_bottom(30)
+        main_box.set_margin_start(80)
+        main_box.set_margin_end(80)
+        self.set_child(main_box)
+
+        self.title_label = Gtk.Label(label="TVBox")
+        self.title_label.add_css_class("title")
+        main_box.append(self.title_label)
+
+        self.grid = Gtk.Grid(row_spacing=12, column_spacing=12, column_homogeneous=True)
+        main_box.append(self.grid)
+        self.rebuild_buttons()
+
+    def rebuild_buttons(self):
+        child = self.grid.get_first_child()
+        while child:
+            next_child = child.get_next_sibling()
+            self.grid.remove(child)
+            child = next_child
+
+        buttons = [
+            ("▶ YouTube", self.open_youtube),
+            ("🎬 Фильмы", self.open_vlc),
+            ("📺 Онлайн ТВ", self.open_iptv),
+            ("🎞 Кинопоиск", self.open_kinopoisk),
+            ("🎵 Яндекс Музыка", self.open_yandex_music),
+            ("📁 Файлы", self.open_files),
+            ("🌐 Браузер", self.open_browser),
+            ("💻 Терминал", self.open_terminal),
+            ("⚙️ Настройки", self.open_settings),
+            ("⏻ Выключение", self.poweroff),
+        ]
+
+        cols = int(self.config.get("columns", 3))
+        for i, (label, cb) in enumerate(buttons):
+            btn = Gtk.Button(label=label)
+            btn.connect("clicked", cb)
+            btn.set_can_focus(True)
+            self.grid.attach(btn, i % cols, i // cols, 1, 1)
+
+        GLib.idle_add(lambda: self.grid.get_child_at(0, 0).grab_focus() if self.grid.get_child_at(0, 0) else None)
+
+    def on_key(self, controller, keyval, keycode, state):
+        if keyval == Gdk.KEY_Escape:
+            self.close()
+            return True
+        return False
+
+    def run_cmd(self, cmd):
+        subprocess.Popen(cmd, shell=True, start_new_session=True)
+
+    def get_browser(self):
+        if self.config["browser"] != "auto":
+            return self.config["browser"]
+        for b in ["firefox", "firefox-esr", "chromium", "chromium-browser"]:
+            if subprocess.run(["which", b], capture_output=True).returncode == 0:
+                return b
+        return "firefox"
+
+    def open_youtube(self, btn=None):
+        self.run_cmd(f"{self.get_browser()} --kiosk {self.config['youtube_url']}")
+
+    def open_vlc(self, btn=None):
+        self.run_cmd("vlc")
+
+    def open_iptv(self, btn=None):
+        self.run_cmd(f"{self.get_browser()} --kiosk https://iptv-org.github.io/iptv/")
+
+    def open_kinopoisk(self, btn=None):
+        self.run_cmd(f"{self.get_browser()} --kiosk https://www.kinopoisk.ru/")
+
+    def open_yandex_music(self, btn=None):
+        self.run_cmd(f"{self.get_browser()} --kiosk https://music.yandex.ru/")
+
+    def open_files(self, btn=None):
+        for fm in ["thunar", "pcmanfm", "nautilus"]:
+            if subprocess.run(["which", fm], capture_output=True).returncode == 0:
+                self.run_cmd(fm)
+                return
+        self.run_cmd("xdg-open ~")
+
+    def open_browser(self, btn=None):
+        self.run_cmd(self.get_browser())
+
+    def open_terminal(self, btn=None):
+        for t in ["xfce4-terminal", "lxterminal", "gnome-terminal", "xterm"]:
+            if subprocess.run(["which", t], capture_output=True).returncode == 0:
+                self.run_cmd(t)
+                return
+
+    def open_settings(self, btn=None):
+        dialog = Gtk.Window(transient_for=self, modal=True, title="Настройки TVBox")
+        dialog.set_default_size(520, 480)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
+                      margin_top=24, margin_bottom=24, margin_start=24, margin_end=24)
+        dialog.set_child(box)
+
+        box.append(Gtk.Label(label="Тема:", xalign=0))
+        theme_combo = Gtk.ComboBoxText()
+        for t in THEMES.keys():
+            theme_combo.append_text(t)
+        theme_combo.set_active(list(THEMES.keys()).index(self.config.get("theme", "dark")))
+        box.append(theme_combo)
+
+        box.append(Gtk.Label(label="Колонок:", xalign=0))
+        cols_spin = Gtk.SpinButton.new_with_range(2, 5, 1)
+        cols_spin.set_value(self.config.get("columns", 3))
+        box.append(cols_spin)
+
+        box.append(Gtk.Label(label="YouTube URL:", xalign=0))
+        yt_entry = Gtk.Entry(text=self.config["youtube_url"])
+        box.append(yt_entry)
+
+        box.append(Gtk.Label(label="Браузер:", xalign=0))
+        browser_entry = Gtk.Entry(text=self.config["browser"])
+        box.append(browser_entry)
+
+        autostart = Gtk.CheckButton(label="Автозапуск YouTube")
+        autostart.set_active(self.config.get("autostart_youtube", False))
+        box.append(autostart)
+
+        def on_save(_):
+            self.config["theme"] = theme_combo.get_active_text() or "dark"
+            self.config["columns"] = int(cols_spin.get_value())
+            self.config["youtube_url"] = yt_entry.get_text()
+            self.config["browser"] = browser_entry.get_text() or "auto"
+            self.config["autostart_youtube"] = autostart.get_active()
+            self.save_config()
+            self.setup_css()
+            self.rebuild_buttons()
+            dialog.close()
+
+        save_btn = Gtk.Button(label="Сохранить и применить")
+        save_btn.connect("clicked", on_save)
+        box.append(save_btn)
+
+        dialog.present()
+
+    def poweroff(self, btn=None):
+        dialog = Gtk.MessageDialog(
+            transient_for=self,
+            modal=True,
+            message_type=Gtk.MessageType.QUESTION,
+            buttons=Gtk.ButtonsType.YES_NO,
+            text="Выключить компьютер?"
+        )
+        dialog.connect("response", lambda d, r: (d.destroy(), self.run_cmd("systemctl poweroff") if r == Gtk.ResponseType.YES else None))
+        dialog.present()
+
+
+class TVBoxApp(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="org.tvbox.launcher")
+
+    def do_activate(self):
+        win = TVBoxLauncher(self)
+        win.present()
+        if win.config.get("autostart_youtube"):
+            GLib.timeout_add(1500, lambda: win.open_youtube() or False)
+
+
+if __name__ == "__main__":
+    app = TVBoxApp()
+    app.run(None)
