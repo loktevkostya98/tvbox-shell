@@ -1,67 +1,70 @@
 #!/bin/bash
 # TVBox Shell — полная установка оболочки одной командой
-# Для минимального Debian / Ubuntu
+# Для минимального Debian 13 / Ubuntu на старом железе (Acer TravelMate B113 и подобное)
 
 set -e
 
-echo "=== TVBox Shell: полная установка ==="
+echo "=== TVBox Shell: полная установка оболочки ==="
 
-# Базовые пакеты + драйвера + медиа
+export DEBIAN_FRONTEND=noninteractive
+
 sudo apt update
 sudo apt install -y \
     python3 python3-gi python3-gi-cairo gir1.2-gtk-4.0 \
     firefox-esr vlc mpv thunar openbox lightdm \
-    bluez blueman pavucontrol pipewire pipewire-pulse \
-    firmware-linux firmware-linux-nonfree \
+    bluez blueman pavucontrol pipewire pipewire-pulse wireplumber \
+    firmware-linux firmware-linux-nonfree firmware-misc-nonfree \
     intel-microcode \
     xserver-xorg-video-intel \
-    mesa-utils mesa-vulkan-drivers \
+    i965-va-driver mesa-va-drivers mesa-utils \
     tlp tlp-rdw \
     curl wget ca-certificates \
     network-manager \
-    pulseaudio-utils
+    alsa-utils \
+    dbus-x11 \
+    xscreensaver || true
 
 # Лаунчер
 sudo curl -fsSL https://raw.githubusercontent.com/loktevkostya98/tvbox-shell/main/tvbox \
     -o /usr/local/bin/tvbox
 sudo chmod +x /usr/local/bin/tvbox
 
-# Оптимизация
-sudo systemctl mask power-profiles-daemon.service 2>/dev/null || true
-sudo systemctl enable --now tlp
-sudo systemctl enable --now bluetooth
+# Оптимизация сразу
+curl -fsSL https://raw.githubusercontent.com/loktevkostya98/tvbox-shell/main/optimize.sh | bash || true
 
-# zram
-if ! dpkg -l | grep -q systemd-zram-generator; then
-    sudo apt install -y systemd-zram-generator || true
-fi
-echo -e "[zram0]\nzram-size = min(ram / 2, 4096)\ncompression-algorithm = zstd\nswap-priority = 100" | sudo tee /etc/systemd/zram-generator.conf > /dev/null
-echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-swappiness.conf > /dev/null
-
-# Автозапуск оболочки
+# Openbox конфиг для чистой оболочки
 mkdir -p ~/.config/openbox
 cat > ~/.config/openbox/autostart << 'EOF'
-# TVBox Shell autostart
+# TVBox Shell
+xset s off
+xset -dpms
+xset s noblank
 tvbox &
 EOF
+
+# rc.xml минимальный (без декораций)
+curl -fsSL https://raw.githubusercontent.com/loktevkostya98/tvbox-shell/main/openbox-rc.xml \
+    -o ~/.config/openbox/rc.xml 2>/dev/null || true
 
 # xinitrc
 cat > ~/.xinitrc << 'EOF'
 exec openbox-session
 EOF
 
-# LightDM autologin (если есть)
-if [ -f /etc/lightdm/lightdm.conf ]; then
-    USERNAME=$(whoami)
-    sudo sed -i "s/^#*autologin-user=.*/autologin-user=$USERNAME/" /etc/lightdm/lightdm.conf 2>/dev/null || true
-    sudo sed -i "s/^#*autologin-session=.*/autologin-session=openbox/" /etc/lightdm/lightdm.conf 2>/dev/null || true
-    # Добавить если нет
-    if ! grep -q "autologin-user" /etc/lightdm/lightdm.conf; then
-        echo -e "\n[Seat:*]\nautologin-user=$USERNAME\nautologin-session=openbox" | sudo tee -a /etc/lightdm/lightdm.conf > /dev/null
-    fi
-fi
+# Автологин LightDM
+USERNAME=$(whoami)
+sudo mkdir -p /etc/lightdm/lightdm.conf.d
+echo "[Seat:*]
+autologin-user=$USERNAME
+autologin-session=openbox
+user-session=openbox" | sudo tee /etc/lightdm/lightdm.conf.d/tvbox-autologin.conf > /dev/null
+
+# Включить сервисы
+sudo systemctl enable --now lightdm || true
+sudo systemctl enable --now bluetooth || true
+sudo systemctl enable --now tlp || true
 
 echo ""
-echo "=== Готово ==="
+echo "=== Установка завершена ==="
 echo "Перезагрузись — стартует оболочка TVBox."
-echo "Если автологин не сработал — настрой вручную /etc/lightdm/lightdm.conf"
+echo "Если что-то не так — запусти: startx"
