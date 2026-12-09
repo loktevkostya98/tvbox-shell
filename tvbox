@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """
-TVBox Shell v3 — полноценная ТВ-оболочка
-Часы, погода, темы по времени суток, обновление, звук, скринсейвер
+Travelmate TV Shell — полноценная ТВ-оболочка
 """
 
 import gi
@@ -17,24 +16,21 @@ import urllib.request
 CONFIG_PATH = os.path.expanduser("~/.config/tvbox/config.json")
 
 THEMES = {
-    "dark": """window { background: linear-gradient(135deg, #0f172a 0%, #020617 100%); } label.title { color: #f8fafc; } button { background: rgba(30,41,59,0.75); color: #f1f5f9; border-radius: 12px; } button:hover, button:focus { background: #3b82f6; }""",
-    "neon": """window { background: radial-gradient(circle at center, #1a0033 0%, #000000 70%); } label.title { color: #00ffea; } button { background: rgba(20,0,40,0.8); color: #e0e0ff; border: 2px solid #7b2cbf; border-radius: 12px; } button:hover { background: #7b2cbf; }""",
-    "warm": """window { background: linear-gradient(160deg, #1c1410 0%, #0a0604 100%); } label.title { color: #fef3c7; } button { background: rgba(41,32,24,0.8); color: #fde68a; border-radius: 12px; } button:hover { background: #d97706; }""",
-    "day": """window { background: linear-gradient(135deg, #1e3a8a 0%, #0f172a 100%); } label.title { color: #ffffff; } button { background: rgba(30,58,138,0.6); color: #e0f2fe; border-radius: 12px; } button:hover { background: #3b82f6; }""",
-    "night": """window { background: linear-gradient(135deg, #020617 0%, #000000 100%); } label.title { color: #94a3b8; } button { background: rgba(15,23,42,0.8); color: #cbd5e1; border-radius: 12px; } button:hover { background: #1e293b; }""",
+    "dark": """window { background: linear-gradient(135deg, #0f172a 0%, #020617 100%); } label.logo { font-size: 56px; font-weight: 900; color: #60a5fa; text-shadow: 0 0 20px rgba(96,165,250,0.8); } button { background: rgba(30,41,59,0.85); color: #f1f5f9; border: 1px solid rgba(148,163,184,0.3); border-radius: 14px; } button:hover, button:focus { background: linear-gradient(135deg,#3b82f6,#1d4ed8); border-color:#60a5fa; box-shadow: 0 0 25px rgba(59,130,246,0.7); }""",
+    "neon": """window { background: radial-gradient(circle at center, #1a0033 0%, #000000 70%); } label.logo { font-size: 56px; font-weight: 900; color: #00ffea; text-shadow: 0 0 30px #00ffea; } button { background: rgba(20,0,40,0.85); color: #e0e0ff; border: 2px solid #7b2cbf; border-radius: 14px; } button:hover, button:focus { background: #7b2cbf; border-color: #c77dff; box-shadow: 0 0 30px #c77dff; }""",
 }
 
 DEFAULT_CONFIG = {
-    "youtube_url": "https://youtube.com",
-    "browser": "auto",
     "theme": "auto",
     "columns": 4,
     "city": "Samarkand",
+    "overscan_x": 0,
+    "overscan_y": 0,
 }
 
-class TVBoxLauncher(Gtk.ApplicationWindow):
+class TravelmateTV(Gtk.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="TVBox")
+        super().__init__(application=app, title="Travelmate TV")
         self.set_default_size(1920, 1080)
         self.fullscreen()
         self.set_decorated(False)
@@ -47,11 +43,11 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
         self.build_ui()
         self.start_clock()
         self.update_weather()
+        self.apply_overscan()
 
         key_controller = Gtk.EventControllerKey()
         key_controller.connect("key-pressed", self.on_key)
         self.add_controller(key_controller)
-        self.idle_timeout = GLib.timeout_add(300000, self.show_screensaver)
 
     def load_config(self):
         os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
@@ -75,8 +71,12 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
         theme = self.config.get("theme", "auto")
         if theme == "auto":
             theme = self.get_time_theme()
-        css = THEMES.get(theme, THEMES["dark"])
-        css += " label.title { font-size: 48px; font-weight: 800; } label.clock { font-size: 36px; } label.weather { font-size: 20px; } button { font-size: 18px; min-height: 80px; min-width: 160px; margin: 6px; }"
+        base = THEMES.get(theme, THEMES["dark"])
+        if theme == "day":
+            base = """window { background: linear-gradient(135deg, #1e3a8a 0%, #0f172a 100%); } label.logo { font-size: 56px; font-weight: 900; color: #ffffff; } button { background: rgba(30,58,138,0.7); color: #e0f2fe; border-radius: 14px; } button:hover, button:focus { background: #3b82f6; }"""
+        elif theme == "night":
+            base = """window { background: linear-gradient(135deg, #020617 0%, #000000 100%); } label.logo { font-size: 56px; font-weight: 900; color: #94a3b8; } button { background: rgba(15,23,42,0.85); color: #cbd5e1; border-radius: 14px; } button:hover, button:focus { background: #1e293b; }"""
+        css = base + " label.clock { font-size: 32px; font-weight: 600; color: #f8fafc; } label.weather { font-size: 18px; color: #cbd5e1; } button { font-size: 16px; font-weight: 600; min-height: 90px; min-width: 180px; margin: 8px; }"
         if self.css_provider:
             Gtk.StyleContext.remove_provider_for_display(Gdk.Display.get_default(), self.css_provider)
         self.css_provider = Gtk.CssProvider()
@@ -84,28 +84,28 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), self.css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     def build_ui(self):
-        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        main_box.set_margin_top(15)
-        main_box.set_margin_bottom(15)
-        main_box.set_margin_start(40)
-        main_box.set_margin_end(40)
+        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        main_box.set_margin_top(20)
+        main_box.set_margin_bottom(20)
+        main_box.set_margin_start(50)
+        main_box.set_margin_end(50)
         self.set_child(main_box)
 
-        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
+        logo = Gtk.Label(label="Travelmate TV")
+        logo.add_css_class("logo")
+        main_box.append(logo)
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=30)
         self.clock_label = Gtk.Label(label="--:--")
         self.clock_label.add_css_class("clock")
         header.append(self.clock_label)
 
-        self.weather_label = Gtk.Label(label="Загрузка погоды...")
+        self.weather_label = Gtk.Label(label="Погода...")
         self.weather_label.add_css_class("weather")
         header.append(self.weather_label)
-
-        title = Gtk.Label(label="TVBox")
-        title.add_css_class("title")
-        header.append(title)
         main_box.append(header)
 
-        self.grid = Gtk.Grid(row_spacing=8, column_spacing=8, column_homogeneous=True)
+        self.grid = Gtk.Grid(row_spacing=10, column_spacing=10, column_homogeneous=True)
         main_box.append(self.grid)
         self.rebuild_buttons()
 
@@ -118,16 +118,14 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
 
         buttons = [
             ("▶ YouTube", self.open_youtube),
-            ("📺 Онлайн ТВ", self.open_iptv),
+            ("🎵 Яндекс Музыка", self.open_yandex),
             ("🎞 Кинопоиск", self.open_kinopoisk),
-            ("🎵 Яндекс Музыка", self.open_yandex_music),
-            ("🎬 Медиаплеер", self.open_vlc),
+            ("📺 Онлайн ТВ", self.open_iptv),
+            ("🎬 Медиаплеер", self.open_player),
             ("📁 Проводник", self.open_files),
             ("🔊 Звук", self.open_volume),
-            ("🛒 Магазин", self.open_store),
             ("⚙️ Настройки", self.open_settings),
             ("🔄 Обновить", self.update_system),
-            ("💻 Терминал", self.open_terminal),
             ("⏻ Выключение", self.poweroff),
         ]
 
@@ -160,54 +158,48 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
             except:
                 GLib.idle_add(lambda: self.weather_label.set_text("Погода недоступна"))
         threading.Thread(target=fetch, daemon=True).start()
-        GLib.timeout_add(1800000, self.update_weather)
 
-    def show_screensaver(self):
-        scr = Gtk.Window(fullscreen=True, decorated=False)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-        clock = Gtk.Label(label=datetime.now().strftime("%H:%M:%S"))
-        clock.add_css_class("title")
-        box.append(clock)
-        scr.set_child(box)
-        def close_scr(w, e):
-            scr.close()
-            return True
-        scr.connect("key-pressed", close_scr)
-        scr.present()
-        return False
+    def apply_overscan(self):
+        x = self.config.get("overscan_x", 0)
+        y = self.config.get("overscan_y", 0)
+        if x or y:
+            subprocess.run(f"xrandr --output HDMI-1 --transform 1,0,{x},0,1,{y},0,0,1 2>/dev/null || true", shell=True)
 
     def on_key(self, controller, keyval, keycode, state):
         if keyval == Gdk.KEY_Escape:
-            self.close()
             return True
-        GLib.source_remove(self.idle_timeout)
-        self.idle_timeout = GLib.timeout_add(300000, self.show_screensaver)
         return False
 
     def run_cmd(self, cmd):
         subprocess.Popen(cmd, shell=True, start_new_session=True)
 
     def get_browser(self):
-        if self.config["browser"] != "auto":
-            return self.config["browser"]
-        for b in ["firefox", "firefox-esr", "chromium"]:
+        for b in ["firefox-esr", "firefox", "chromium"]:
             if subprocess.run(["which", b], capture_output=True).returncode == 0:
                 return b
         return "firefox-esr"
 
     def open_youtube(self, btn=None):
-        self.run_cmd(f"{self.get_browser()} --kiosk https://www.youtube.com/feed/subscriptions")
+        if subprocess.run(["which", "freetube"], capture_output=True).returncode == 0:
+            self.run_cmd("freetube")
+        else:
+            self.run_cmd(f"{self.get_browser()} --kiosk https://www.youtube.com/feed/subscriptions")
 
-    def open_iptv(self, btn=None):
-        self.run_cmd("mpv --fs ~/.config/tvbox/iptv.m3u || vlc ~/.config/tvbox/iptv.m3u")
+    def open_yandex(self, btn=None):
+        if subprocess.run(["which", "yandexmusic"], capture_output=True).returncode == 0:
+            self.run_cmd("yandexmusic")
+        elif subprocess.run(["which", "yandex-music"], capture_output=True).returncode == 0:
+            self.run_cmd("yandex-music")
+        else:
+            self.run_cmd(f"{self.get_browser()} --kiosk https://music.yandex.ru/")
 
     def open_kinopoisk(self, btn=None):
         self.run_cmd(f"{self.get_browser()} --kiosk https://www.kinopoisk.ru/")
 
-    def open_yandex_music(self, btn=None):
-        self.run_cmd(f"{self.get_browser()} --kiosk https://music.yandex.ru/")
+    def open_iptv(self, btn=None):
+        self.run_cmd("mpv --fs ~/.config/tvbox/iptv.m3u 2>/dev/null || vlc ~/.config/tvbox/iptv.m3u")
 
-    def open_vlc(self, btn=None):
+    def open_player(self, btn=None):
         self.run_cmd("vlc || mpv")
 
     def open_files(self, btn=None):
@@ -216,33 +208,23 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
     def open_volume(self, btn=None):
         self.run_cmd("pavucontrol")
 
-    def open_store(self, btn=None):
-        self.run_cmd("echo 'Магазин: используй apt или synaptic'")
-
-    def open_terminal(self, btn=None):
-        self.run_cmd("xterm || lxterminal || gnome-terminal")
-
     def update_system(self, btn=None):
-        def do_update():
+        def do():
             subprocess.run(["bash", "-c", "curl -fsSL https://raw.githubusercontent.com/loktevkostya98/tvbox-shell/main/tvbox -o /tmp/tvbox.new && sudo mv /tmp/tvbox.new /usr/local/bin/tvbox && sudo chmod +x /usr/local/bin/tvbox"], check=False)
-            GLib.idle_add(lambda: self.restart_app())
-        threading.Thread(target=do_update, daemon=True).start()
-
-    def restart_app(self):
-        self.run_cmd("tvbox")
-        self.close()
+            GLib.idle_add(lambda: (self.run_cmd("tvbox"), self.close()))
+        threading.Thread(target=do, daemon=True).start()
 
     def open_settings(self, btn=None):
-        dialog = Gtk.Window(transient_for=self, modal=True, title="Настройки")
-        dialog.set_default_size(480, 360)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=16, margin_bottom=16, margin_start=16, margin_end=16)
+        dialog = Gtk.Window(transient_for=self, modal=True, title="Настройки Travelmate TV")
+        dialog.set_default_size(500, 450)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=20, margin_bottom=20, margin_start=20, margin_end=20)
         dialog.set_child(box)
 
-        box.append(Gtk.Label(label="Тема (auto/dark/neon/warm/day/night):", xalign=0))
+        box.append(Gtk.Label(label="Тема (auto/dark/neon/day/night):", xalign=0))
         theme_e = Gtk.Entry(text=self.config.get("theme", "auto"))
         box.append(theme_e)
 
-        box.append(Gtk.Label(label="Город для погоды:", xalign=0))
+        box.append(Gtk.Label(label="Город:", xalign=0))
         city_e = Gtk.Entry(text=self.config.get("city", "Samarkand"))
         box.append(city_e)
 
@@ -251,13 +233,26 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
         cols.set_value(self.config.get("columns", 4))
         box.append(cols)
 
+        box.append(Gtk.Label(label="Overscan X:", xalign=0))
+        ox = Gtk.SpinButton.new_with_range(-100, 100, 1)
+        ox.set_value(self.config.get("overscan_x", 0))
+        box.append(ox)
+
+        box.append(Gtk.Label(label="Overscan Y:", xalign=0))
+        oy = Gtk.SpinButton.new_with_range(-100, 100, 1)
+        oy.set_value(self.config.get("overscan_y", 0))
+        box.append(oy)
+
         def save(_):
             self.config["theme"] = theme_e.get_text() or "auto"
             self.config["city"] = city_e.get_text() or "Samarkand"
             self.config["columns"] = int(cols.get_value())
+            self.config["overscan_x"] = int(ox.get_value())
+            self.config["overscan_y"] = int(oy.get_value())
             self.save_config()
             self.setup_css()
             self.rebuild_buttons()
+            self.apply_overscan()
             self.update_weather()
             dialog.close()
 
@@ -270,15 +265,15 @@ class TVBoxLauncher(Gtk.ApplicationWindow):
         self.run_cmd("systemctl poweroff")
 
 
-class TVBoxApp(Gtk.Application):
+class App(Gtk.Application):
     def __init__(self):
-        super().__init__(application_id="org.tvbox.launcher")
+        super().__init__(application_id="org.travelmate.tv")
 
     def do_activate(self):
-        win = TVBoxLauncher(self)
+        win = TravelmateTV(self)
         win.present()
 
 
 if __name__ == "__main__":
-    app = TVBoxApp()
+    app = App()
     app.run(None)
